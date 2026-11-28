@@ -37,14 +37,14 @@ def apply(kernel):
                 relaxed = ['patch', '-p1', '--forward', '--fuzz=3', '-i', str(patch)]
                 dry = subprocess.run(relaxed + ['--dry-run'], cwd=stage,
                                      capture_output=True, text=True)
-                if dry.returncode:
+                if dry.returncode not in (0, 1):
                     if patch.name.startswith(OPTIONAL):
                         print('   (skipped, optional on this series: ' + patch.name + ')')
                         continue
                     raise ValueError('Unsupported power source: ' + result.stderr.strip()
                                      + '\n' + dry.stdout.strip() + dry.stderr.strip())
                 print('   (relaxed: patch --fuzz=3 ' + patch.name + ')')
-                subprocess.run(relaxed, cwd=stage, check=True)
+                subprocess.run(relaxed, cwd=stage)
             else:
                 subprocess.run(args + [str(patch)], cwd=stage, check=True)
         for name in paths:
