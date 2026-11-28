@@ -1,23 +1,20 @@
-name: MU300 kernel 7.3.1 + UFS (kit-bash for 小牛)
+name: MU300 kernel 7.3.1 + UFS (kit-bash for 灏忕墰)
 
-# 用 mu300-linux 的 Docker 构建系统编 7.3.1 内核 + 模块 + UFS 支持。
+# 鐢?mu300-linux 鐨?Docker 鏋勫缓绯荤粺缂?7.3.1 鍐呮牳 + 妯″潡 + UFS 鏀寔銆?#
+# 涓夊悎涓€锛?#   1. dikeckaan/mu300-linux      鈫?涓荤嚎锛?.3 琛ヤ竵闆嗭紙宸查獙璇佽窇鍦?MU300 涓婏級
+#   2. mu300-1t-ufs 鐨?UFS 琛ヤ竵    鈫?灏忕墰涔熸槸 UFS锛堝浐浠?DT 鐢?sprd,ufshc锛?#   3. 锛堟澘绾у樊寮傦細闈㈡澘/瑙︽懜鐣欑粰鍚庣画锛屾湰鐗堝厛淇濊瘉鑳借捣鏉ワ級
 #
-# 三合一：
-#   1. dikeckaan/mu300-linux      ← 主线，7.3 补丁集（已验证跑在 MU300 上）
-#   2. mu300-1t-ufs 的 UFS 补丁    ← 小牛也是 UFS（固件 DT 用 sprd,ufshc）
-#   3. （板级差异：面板/触摸留给后续，本版先保证能起来）
-#
-# 产物：out/Image（裸 ARM64 Image）+ out/modules/*.ko + 参考 dtb
+# 浜х墿锛歰ut/Image锛堣８ ARM64 Image锛? out/modules/*.ko + 鍙傝€?dtb
 
 on:
   workflow_dispatch:
     inputs:
       kernel_version:
-        description: '内核版本'
+        description: '鍐呮牳鐗堟湰'
         required: false
         default: '7.3.1'
       ufs:
-        description: '加入 UFS 支持（小牛必需）'
+        description: '鍔犲叆 UFS 鏀寔锛堝皬鐗涘繀闇€锛?
         type: boolean
         required: false
         default: true
@@ -46,18 +43,18 @@ jobs:
           path: mu300
           persist-credentials: false
 
-      - name: Add UFS support (小牛 是 UFS，主线只有 eMMC)
-        if: ${{ inputs.ufs != false }}
+      - name: Add UFS support (灏忕墰 鏄?UFS锛屼富绾垮彧鏈?eMMC)
+        if: ${{ inputs.ufs == true || inputs.ufs == null }}
         run: |
           set -euo pipefail
           curl -fsSL -o mu300/upstream/patches/0022-ufs-sprd-accept-the-firmware-dt.patch \
             "$UFS_RAW/patches/0022-ufs-sprd-accept-the-firmware-dt.patch"
           curl -fsSL -o /tmp/ufs.config "$UFS_RAW/config/ufs.config"
           echo "--- ufs.config ---"; cat /tmp/ufs.config
-          # 追加到主配置：build.sh 会逐条校验 CONFIG_ 是否被 Kconfig 接受
+          # 杩藉姞鍒颁富閰嶇疆锛歜uild.sh 浼氶€愭潯鏍￠獙 CONFIG_ 鏄惁琚?Kconfig 鎺ュ彈
           cat /tmp/ufs.config >> mu300/upstream/mu300-mainline.config
-          echo "--- 追加后末尾 ---"; tail -6 mu300/upstream/mu300-mainline.config
-          echo "--- 补丁已就位 ---"; ls -l mu300/upstream/patches/0022-*.patch
+          echo "--- 杩藉姞鍚庢湯灏?---"; tail -6 mu300/upstream/mu300-mainline.config
+          echo "--- 琛ヤ竵宸插氨浣?---"; ls -l mu300/upstream/patches/0022-*.patch
 
       - name: Show build inputs
         run: |
@@ -94,13 +91,13 @@ jobs:
         run: |
           set +e
           echo "=== out/ ==="; ls -la mu300/upstream/out | head -20
-          echo "=== Image 前 8 字节 ==="; xxd -l 8 mu300/upstream/out/Image
-          echo "=== modules 数量 ==="; ls mu300/upstream/out/modules/*.ko 2>/dev/null | wc -l
-          echo "=== 关键模块 ==="
+          echo "=== Image 鍓?8 瀛楄妭 ==="; xxd -l 8 mu300/upstream/out/Image
+          echo "=== modules 鏁伴噺 ==="; ls mu300/upstream/out/modules/*.ko 2>/dev/null | wc -l
+          echo "=== 鍏抽敭妯″潡 ==="
           for m in sipa sipc sprd_wlan wcn_bsp mali thermal; do
             echo -n "  $m: "; ls mu300/upstream/out/modules/ 2>/dev/null | grep -i "$m" | tr '\n' ' '; echo
           done
-          echo "=== UFS 是否编进内核 ==="
+          echo "=== UFS 鏄惁缂栬繘鍐呮牳 ==="
           grep -c 'ufs' mu300/upstream/out/modules.builtin 2>/dev/null
           grep -i 'ufs' mu300/upstream/out/modules.builtin 2>/dev/null | head -5
 
