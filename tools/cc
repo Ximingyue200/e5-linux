@@ -1,0 +1,13 @@
+#!/bin/sh
+# Host-side C tests in devices/common are compiled with -Wall -Wextra -Werror.
+# Newer gcc (15/16) adds warnings the 6.18-era test snippets never anticipated,
+# which has nothing to do with the kernel under test.  Drop those back to
+# warnings so the self checks measure the kernel, not the host compiler.
+exec /usr/bin/cc \
+    -Wno-error \
+    -Wno-misleading-indentation \
+    -Wno-unused-but-set-variable \
+    -Wno-unused-function \
+    -Wno-format-truncation \
+    -Wno-stringop-truncation \
+    "$@"

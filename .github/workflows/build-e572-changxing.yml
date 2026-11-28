@@ -68,6 +68,9 @@ jobs:
           cd /repo
           echo "=== 检查基础配置 ==="
           grep -E "CONFIG_SPRD_UMS9620_CLK|CONFIG_PINCTRL_SPRD_QOGIRN6PRO" configs/changxing60-6.18.config
+          echo "=== 放宽宿主机 C 测试的编译警告 ==="
+          install -m 755 tools/cc /usr/local/bin/cc
+          cc --version | head -1
           echo "=== 运行 changxing60 构建 ==="
           python3 devices/changxing60/build-kernel.py \
             --kernel /ktree \
