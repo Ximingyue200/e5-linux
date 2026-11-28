@@ -89,20 +89,30 @@ jobs:
           cd /work/rd
           cp etc/module-order /work/old-order.txt 2>/dev/null || : > /work/old-order.txt
 
-          echo "=== 替换 linux-modules ==="
+          echo "=== 先用全量模块集生成 order（放到临时目录）==="
+          rm -rf /work/allmods
+          mkdir -p /work/allmods
+          cp /kout/modules/*.ko /work/allmods/
+          python3 /tools/gen-module-order.py /work/allmods /work/old-order.txt /work/new-order.txt
+
+          echo "=== 只把 order 里列到的模块放进 ramdisk（省空间，boot 分区只有 64MB）==="
           rm -rf linux-modules
           mkdir -p linux-modules
-          cp /kout/modules/*.ko linux-modules/
-          echo "新模块数: $(ls linux-modules | wc -l)"
+          n=0
+          while read -r m; do
+            [ -n "$m" ] || continue
+            if [ -f "/work/allmods/$m" ]; then
+              cp "/work/allmods/$m" linux-modules/
+              n=$((n + 1))
+            fi
+          done < /work/new-order.txt
+          cp /work/new-order.txt etc/module-order
+          echo "ramdisk 内模块数: $n"
+          echo "linux-modules 体积: $(du -sh linux-modules | cut -f1)"
 
-          echo "=== 生成 module-order ==="
-          python3 /tools/gen-module-order.py linux-modules /work/old-order.txt etc/module-order
-
-          echo "=== 顺便放一份到 lib/modules/7.3.1（供 switch_root 后用）==="
+          echo "=== 不复制到 lib/modules（全量模块改由 rootfs 提供）==="
           rm -rf lib/modules
-          mkdir -p lib/modules/7.3.1
-          cp /kout/modules/*.ko lib/modules/7.3.1/
-          cp /kout/modules.dep lib/modules/7.3.1/ 2>/dev/null || true
+          echo "已清空 lib/modules"
           '
 
       - name: Repack the ramdisk
