@@ -33,6 +33,27 @@ def _report():
         print("     - %s: %s" % (name, why))
 
 
+def _header_fixup(kernel):
+    """7.x dropped linux/of_gpio.h; vendor sources still include it."""
+    root = Path(kernel)
+    fixed = []
+    for base in ("drivers", "include", "sound", "net"):
+        d = root / base
+        if not d.is_dir():
+            continue
+        for path in d.rglob("*.[ch]"):
+            try:
+                text = path.read_text(errors="ignore")
+            except OSError:
+                continue
+            if "linux/of_gpio.h" not in text:
+                continue
+            path.write_text(text.replace("#include <linux/of_gpio.h>",
+                                         "#include <linux/gpio/consumer.h>"))
+            fixed.append(str(path.relative_to(root)))
+    print("   header fixup: %d file(s): %s" % (len(fixed), fixed[:8]))
+
+
 def apply(kernel):
     kernel=Path(kernel)
     full=runpy.run_path(str(HERE.parent/'common/charger-hardware-full.py'))
@@ -57,6 +78,7 @@ def apply(kernel):
 
 
 
+    _header_fixup(kernel)
     _report()
 
 if __name__=='__main__':
