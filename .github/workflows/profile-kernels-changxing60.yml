@@ -25,7 +25,7 @@ jobs:
         with:
           submodules: recursive
           repository: Enceka/linux-lts-e5
-          ref: e5-7.2
+          ref: 4becc355f6505274ffeec5f7901fe941dba75c7e
           path: linux-lts-e5
           fetch-depth: 1
           persist-credentials: false
