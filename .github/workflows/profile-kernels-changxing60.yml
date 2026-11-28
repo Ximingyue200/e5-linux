@@ -1,0 +1,71 @@
+name: Profile kernel artifacts
+
+on:
+  workflow_dispatch:
+  push:
+    branches: ['build/kernels-*']
+
+permissions:
+  contents: read
+
+jobs:
+  kernel:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        profile: [changxing60]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+          repository: Enceka/linux-lts-e5
+          ref: e5-7.2
+          path: linux-lts-e5
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Install native compiler tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y clang lld llvm make bc bison flex libssl-dev libelf-dev dwarves gcc-aarch64-linux-gnu cpio
+      - name: Compile the profile and matching modules
+        env:
+          PROFILE: ${{ matrix.profile }}
+          JOBS: '4'
+        run: |
+          set -euo pipefail
+          export LOCALVERSION=
+          kernel="$GITHUB_WORKSPACE/linux-lts-e5"
+          objects="$RUNNER_TEMP/objects"
+          output="$RUNNER_TEMP/kernel-output"
+          case "$PROFILE" in
+            changxing60)
+              python3 devices/changxing60/build-kernel.py \
+                --kernel "$kernel" \
+                --build "$objects" \
+                --base-config devices/changxing60/baseline.config \
+                --out "$output" \
+                --jobs "$JOBS"
+              ;;
+            e5)
+              E5_KERNEL_TREE="$kernel" E5_OUTDIR="$objects" E5_FEATURE_OUT="$output" bash devices/e5/build-kernel.sh
+              ;;
+            *)
+              echo "unknown profile $PROFILE" >&2
+              exit 1
+              ;;
+          esac
+          python3 upstream/check-container-support.py "$output"
+          git rev-parse HEAD > "$output/repository-commit"
+          git -C "$kernel" rev-parse HEAD > "$output/kernel-source-commit"
+          tar -czf "$RUNNER_TEMP/kernel-$PROFILE.tar.gz" -C "$output" .
+      - uses: actions/upload-artifact@v4
+        with:
+          name: kernel-${{ matrix.profile }}
+          path: ${{ runner.temp }}/kernel-${{ matrix.profile }}.tar.gz
+          if-no-files-found: error
