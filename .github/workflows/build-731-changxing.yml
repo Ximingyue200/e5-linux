@@ -6,6 +6,8 @@ name: build 7.3.1 with 小牛's own config
 # 产物：out-cx/Image + out-cx/modules/*.ko + boot_b.img
 
 on:
+  push:
+    branches: ["build/cx731-*"]
   workflow_dispatch:
 
 permissions:
