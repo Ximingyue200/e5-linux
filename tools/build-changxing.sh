@@ -1,14 +1,16 @@
 #!/bin/bash
-# Build mainline 7.3.1 for changxing60 (小牛) using its own 6.18 config as the base.
+# Build mainline 7.3.1 for changxing60 using its own 6.18 config as the base.
 #
 # Inside the mu300-mainline-build container: /work = upstream dir, /src = source volume
 #   bash /work/build-changxing.sh
 #
-# Differences from upstream build.sh:
-#   - config base = configs/changxing60-6.18.config (the device's /proc/config.gz)
-#   - make olddefconfig handles options renamed/removed in 7.3
+# Key differences from upstream build.sh:
+#   - config base = configs/changxing60-6.18.config (device /proc/config.gz)
+#   - make olddefconfig adapts renamed/removed options for 7.3
 #   - forces mainline UFS + LZ4 initrd
-#   - optional PSTORE_BLK=1: mirror the kernel log into /dev/sda51 (blackbox)
+#   - SPRD_DMA is disabled (its probe causes an SError panic on this board)
+#   - cmdline gets softlockup_panic=1 so a hang becomes a panic and the
+#     bootloader retry counter can fall back automatically
 set -eo pipefail
 
 KV=${KV:-7.3.1}
@@ -84,21 +86,22 @@ fi
 
 make O="$O" ARCH=arm64 olddefconfig >/dev/null
 
-# append boot params to the built-in cmdline (CONFIG_CMDLINE_FORCE overrides the loader)
+# a hang must become a panic, so the loader retry counter can fall back by itself
+cur=$(sed -n 's/^CONFIG_CMDLINE="\(.*\)"$/\1/p' "$O/.config")
+extra="softlockup_panic=1 hung_task_panic=1 nmi_watchdog=panic oops=panic panic=10"
 if [ "${PSTORE_BLK:-0}" = 1 ]; then
-    cur=$(sed -n 's/^CONFIG_CMDLINE="\(.*\)"$/\1/p' "$O/.config")
-    ./scripts/config --file "$O/.config" --set-str CMDLINE \
-        "$cur pstore_blk.blkdev=/dev/sda51 pstore.backend=pstore_blk"
-    echo ">> CMDLINE = $cur pstore_blk.blkdev=/dev/sda51 pstore.backend=pstore_blk"
-    make O="$O" ARCH=arm64 olddefconfig >/dev/null
+    extra="$extra pstore_blk.blkdev=/dev/sda51 pstore.backend=pstore_blk"
 fi
+./scripts/config --file "$O/.config" --set-str CMDLINE "$cur $extra"
+make O="$O" ARCH=arm64 olddefconfig >/dev/null
+echo ">> CMDLINE = $(sed -n 's/^CONFIG_CMDLINE="\(.*\)"$/\1/p' "$O/.config")"
 
 echo ">> key options:"
 for k in CONFIG_LOCALVERSION CONFIG_SCSI_UFS_SPRD CONFIG_RD_LZ4 CONFIG_CMDLINE_FORCE \
-         CONFIG_ARM64_4K_PAGES CONFIG_EXT4_FS CONFIG_DEVTMPFS_MOUNT CONFIG_PSTORE_BLK; do
+         CONFIG_ARM64_4K_PAGES CONFIG_EXT4_FS CONFIG_DEVTMPFS_MOUNT CONFIG_PSTORE_BLK \
+         CONFIG_SOFTLOCKUP_DETECTOR CONFIG_BOOTPARAM_SOFTLOCKUP_PANIC; do
     grep -E "^$k=" "$O/.config" || echo "   (unset) $k"
 done
-grep -E '^CONFIG_CMDLINE=' "$O/.config" | cut -c1-160
 
 # ---- 4. build ----
 echo ">> build Image"
