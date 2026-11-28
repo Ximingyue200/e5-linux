@@ -5,4 +5,3 @@ drm_kms_helper.ko
 drm_dma_helper.ko
 drm_client_lib.ko
 sprd-drm.ko
-spi-sprd.ko
