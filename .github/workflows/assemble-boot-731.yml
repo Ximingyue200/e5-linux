@@ -2,15 +2,14 @@ name: assemble boot_b for 7.3.1
 
 # 用已构建好的 7.3.1 内核 + 现有 ramdisk 合成可直接刷写的 boot_b.img
 #
-# 步骤：
-#   1. 从最近一次成功的 kernel-73-mu300 运行下载产物（Image + 3054 个模块）
+#   1. 下载最近一次成功的 kernel-73-mu300 产物（Image + 3054 个模块）
 #   2. 解包现有 ramdisk（LZ4 legacy + cpio newc）
-#   3. 把 /linux-modules/ 换成 7.3.1 的模块
-#   4. 按 modules.dep 重新生成 /etc/module-order（保留原有顺序，补上新增）
+#   3. /linux-modules/ 换成 7.3.1 的模块
+#   4. 生成新的 /etc/module-order
 #   5. 重新打包成 LZ4 legacy
-#   6. 和 Image 拼成 boot_b.img（header v4，签名关闭）
+#   6. 与 Image 拼成 boot_b.img（header v4，signature_size=0）
 #
-# 产物：boot_b-7.3.1.img（可直接 dd 到 /dev/sda40）
+# 产物：boot_b-7.3.1.img -> dd 到 /dev/sda40
 
 on:
   workflow_dispatch:
@@ -39,19 +38,19 @@ jobs:
           RUN=$(gh run list --repo "$GITHUB_REPOSITORY" --workflow kernel-73-mu300.yml \
                   --json databaseId,conclusion \
                   --jq 'map(select(.conclusion=="success"))[0].databaseId')
-          echo "使用运行: $RUN"
+          echo "using run: $RUN"
           gh run download "$RUN" --repo "$GITHUB_REPOSITORY" -n "$KERNEL_ARTIFACT" -D kout
           echo "--- kout ---"
           ls -la kout | head -12
-          echo "--- 模块数 ---"
+          echo "--- modules ---"
           ls kout/modules/*.ko 2>/dev/null | wc -l
-          echo "--- Image ---"
           xxd -l 8 kout/Image
 
-      - name: Check the boot assets
+      - name: Check boot assets
         run: |
           set -euo pipefail
           ls -l boot-assets/
+          ls -l tools/
           xxd -l 16 boot-assets/boot-header.bin
           echo "ramdisk magic: $(xxd -l 4 -p boot-assets/ramdisk.lz4)"
 
@@ -60,112 +59,94 @@ jobs:
           docker build -t repack:local - <<'DOCKER'
           FROM ubuntu:26.04
           ENV DEBIAN_FRONTEND=noninteractive
-          RUN apt-get update && apt-get install -y --no-install-recommends \
-              cpio lz4 kmod python3 xxd \
-           && rm -rf /var/lib/apt/lists/*
+          RUN apt-get update && apt-get install -y --no-install-recommends cpio lz4 kmod python3 xxd ca-certificates && rm -rf /var/lib/apt/lists/*
           DOCKER
+
+      - name: Unpack the ramdisk
+        run: |
+          set -euo pipefail
+          mkdir -p work
+          docker run --rm -v "$PWD/boot-assets:/assets:ro" -v "$PWD/work:/work" repack:local bash -c '
+          set -euo pipefail
+          cd /work
+          lz4 -d /assets/ramdisk.lz4 ramdisk.cpio
+          mkdir -p rd
+          cd rd
+          cpio -idm --quiet < ../ramdisk.cpio
+          echo "=== 顶层 ==="; ls
+          echo "=== linux-modules 数量 ==="; ls linux-modules 2>/dev/null | wc -l
+          echo "=== 原 module-order (前 40) ==="; head -40 etc/module-order 2>/dev/null || echo "(无)"
+          echo "=== 原 module-order 总行数 ==="; wc -l etc/module-order 2>/dev/null || true
+          '
+
+      - name: Swap modules and regenerate module-order
+        run: |
+          set -euo pipefail
+          docker run --rm \
+            -v "$PWD/kout:/kout:ro" -v "$PWD/work:/work" -v "$PWD/tools:/tools:ro" \
+            repack:local bash -c '
+          set -euo pipefail
+          cd /work/rd
+          cp etc/module-order /work/old-order.txt 2>/dev/null || : > /work/old-order.txt
+
+          echo "=== 替换 linux-modules ==="
+          rm -rf linux-modules
+          mkdir -p linux-modules
+          cp /kout/modules/*.ko linux-modules/
+          echo "新模块数: $(ls linux-modules | wc -l)"
+
+          echo "=== 生成 module-order ==="
+          python3 /tools/gen-module-order.py linux-modules /work/old-order.txt etc/module-order
+
+          echo "=== 顺便放一份到 lib/modules/7.3.1（供 switch_root 后用）==="
+          rm -rf lib/modules
+          mkdir -p lib/modules/7.3.1
+          cp /kout/modules/*.ko lib/modules/7.3.1/
+          cp /kout/modules.dep lib/modules/7.3.1/ 2>/dev/null || true
+          '
 
       - name: Repack the ramdisk
         run: |
           set -euo pipefail
-          mkdir -p work
-          docker run --rm \
-            -v "$PWD/kout:/kout:ro" \
-            -v "$PWD/boot-assets:/assets:ro" \
-            -v "$PWD/work:/work" \
-            repack:local bash -c '
+          docker run --rm -v "$PWD/work:/work" repack:local bash -c '
           set -euo pipefail
+          cd /work/rd
+          find . | cpio -o -H newc --quiet > /work/new.cpio
           cd /work
-          echo "=== 1. 解包 ramdisk ==="
-          lz4 -d /assets/ramdisk.lz4 ramdisk.cpio
-          mkdir -p rd && cd rd
-          cpio -idm --quiet < ../ramdisk.cpio
-          echo "--- 顶层内容 ---"; ls | head -20
-          echo "--- 模块数 ---"; ls linux-modules 2>/dev/null | wc -l
-          echo "--- 原 module-order (前 30) ---"; head -30 etc/module-order 2>/dev/null || echo "(没有)"
-
-          echo "=== 2. 替换 linux-modules ==="
-          OLD_ORDER=etc/module-order
-          cp $OLD_ORDER /work/old-order.txt 2>/dev/null || true
-          rm -rf linux-modules && mkdir linux-modules
-          cp /kout/modules/*.ko linux-modules/
-          echo "新模块数: $(ls linux-modules | wc -l)"
-
-          echo "=== 3. 生成新 module-order ==="
-          # 原有顺序里存在于新模块集的保留；其余按 modules.dep 顺序补上厂商模块
-          python3 - <<PY
-import os, re
-mods = set(os.listdir("linux-modules"))
-try:
-    old = [l.strip() for l in open("/work/old-order.txt") if l.strip()]
-except FileNotFoundError:
-    old = []
-keep = [m for m in old if m in mods]
-missing_old = [m for m in old if m not in mods]
-print("原顺序 %d 项，保留 %d，缺失 %d" % (len(old), len(keep), len(missing_old)))
-if missing_old:
-    print("  缺失(前10):", missing_old[:10])
-# 厂商模块优先：这些是 e5 早期必须的
-vendor_prefix = ("sipc","sipa","sprd_","wcn","sc2355","ump9620","sc27xx",
-                 "bq256","sprdbt","sprd_modem","sprd_pmic","sprd_dvfs","mu300")
-extra = sorted(m for m in mods
-               if m not in keep and m.startswith(vendor_prefix))
-# 其余模块不进 module-order（按需 modprobe 即可）
-order = keep + extra
-open("etc/module-order","w").write("\n".join(order) + "\n")
-print("新 module-order: %d 项（保留 %d + 补 %d）" % (len(order), len(keep), len(extra)))
-print("  前 20:", order[:20])
-PY
-
-          echo "=== 4. 顺手把 7.3.1 模块也放进 ramdisk 的 lib/modules ==="
-          rm -rf lib/modules && mkdir -p lib/modules/7.3.1
-          cp /kout/modules/*.ko lib/modules/7.3.1/ 2>/dev/null || true
-          cp /kout/modules.dep lib/modules/7.3.1/ 2>/dev/null || true
-
-          echo "=== 5. 重新打包 ==="
-          find . | cpio -o -H newc --quiet > ../new.cpio
-          cd /work
-          lz4 -l -12 new.cpio /work/newramdisk.lz4
-          ls -l /work/newramdisk.lz4
-          echo "magic: $(xxd -l 4 -p /work/newramdisk.lz4)"
+          lz4 -l -12 new.cpio newramdisk.lz4
+          ls -l newramdisk.lz4
+          echo "magic: $(xxd -l 4 -p newramdisk.lz4)"
+          echo "原 ramdisk: $(stat -c %s /work/ramdisk.cpio) 字节解压后"
           '
 
       - name: Build boot_b.img
         run: |
           set -euo pipefail
           python3 - <<'PY'
-import struct, hashlib, os
-
-hdr  = bytearray(open("boot-assets/boot-header.bin","rb").read())
-kern = open("kout/Image","rb").read()
-ram  = open("work/newramdisk.lz4","rb").read()
-
-PAGE = 4096
-def align(x, p=PAGE): return (x + p - 1)//p*p
-
-ks0, rs0 = struct.unpack_from("<II", hdr, 8)
-print("原: kernel=%d ramdisk=%d" % (ks0, rs0))
-print("新: kernel=%d ramdisk=%d" % (len(kern), len(ram)))
-
-struct.pack_into("<I", hdr, 8,  len(kern))
-struct.pack_into("<I", hdr, 12, len(ram))
-# signature_size 保持 0
-struct.pack_into("<I", hdr, 1580, 0)
-
-roff = PAGE + align(len(kern))
-img = bytearray()
-img += hdr
-img += kern
-img += b"\x00" * (roff - len(img))
-img += ram
-img += b"\x00" * (align(len(img)) - len(img))
-
-open("boot_b-7.3.1.img","wb").write(img)
-print("输出 boot_b-7.3.1.img  %d 字节 (%.1f MB)" % (len(img), len(img)/1048576))
-print("  kernel  @ %d" % PAGE)
-print("  ramdisk @ %d" % roff)
-print("  sha256  %s" % hashlib.sha256(bytes(img)).hexdigest())
-PY
+          import struct, hashlib
+          hdr  = bytearray(open("boot-assets/boot-header.bin","rb").read())
+          kern = open("kout/Image","rb").read()
+          ram  = open("work/newramdisk.lz4","rb").read()
+          PAGE = 4096
+          align = lambda x: (x + PAGE - 1)//PAGE*PAGE
+          ks0, rs0 = struct.unpack_from("<II", hdr, 8)
+          print("orig: kernel=%d ramdisk=%d" % (ks0, rs0))
+          print("new : kernel=%d ramdisk=%d" % (len(kern), len(ram)))
+          struct.pack_into("<I", hdr, 8,  len(kern))
+          struct.pack_into("<I", hdr, 12, len(ram))
+          struct.pack_into("<I", hdr, 1580, 0)
+          roff = PAGE + align(len(kern))
+          img = bytearray()
+          img += hdr
+          img += kern
+          img += b"\x00" * (roff - len(img))
+          img += ram
+          img += b"\x00" * (align(len(img)) - len(img))
+          open("boot_b-7.3.1.img","wb").write(img)
+          print("out: %d bytes (%.1f MB)" % (len(img), len(img)/1048576))
+          print("kernel @ %d, ramdisk @ %d" % (PAGE, roff))
+          print("sha256 %s" % hashlib.sha256(bytes(img)).hexdigest())
+          PY
           ls -l boot_b-7.3.1.img
 
       - uses: actions/upload-artifact@v4
