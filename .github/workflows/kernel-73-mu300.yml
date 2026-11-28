@@ -1,16 +1,13 @@
-name: MU300 kernel 7.3.1 (kit-bash)
+name: MU300 kernel 7.3.1 + UFS (kit-bash for 小牛)
 
-# 用 mu300-linux 的 Docker 构建系统编 7.3.1 内核 + 全部模块。
-# 目的：小牛（同 UMS9620）借用 MU300 已验证的 7.3 补丁集。
-# DTB 由小牛的 LK 从 vendor_boot 提供，所以不需要小牛的 DTS。
+# 用 mu300-linux 的 Docker 构建系统编 7.3.1 内核 + 模块 + UFS 支持。
 #
-# 产物：
-#   out/Image                   裸 ARM64 Image（ARMd @56）
-#   out/ums9620-mu300.dtb       参考用
-#   out/modules/*.ko            含 sipa/sipc(蜂窝)、sprd_wlan_combo(WiFi)、mali、thermal
+# 三合一：
+#   1. dikeckaan/mu300-linux      ← 主线，7.3 补丁集（已验证跑在 MU300 上）
+#   2. mu300-1t-ufs 的 UFS 补丁    ← 小牛也是 UFS（固件 DT 用 sprd,ufshc）
+#   3. （板级差异：面板/触摸留给后续，本版先保证能起来）
 #
-# 注意：mu300 配置里没有 DRM/panel（F50 是无头热点），所以小牛的屏幕不会亮，
-#       首次验证靠串口。
+# 产物：out/Image（裸 ARM64 Image）+ out/modules/*.ko + 参考 dtb
 
 on:
   workflow_dispatch:
@@ -19,8 +16,8 @@ on:
         description: '内核版本'
         required: false
         default: '7.3.1'
-      with_modules:
-        description: '同时编模块（关掉只编 Image，快很多）'
+      ufs:
+        description: '加入 UFS 支持（小牛必需）'
         type: boolean
         required: false
         default: true
@@ -29,6 +26,9 @@ on:
 
 permissions:
   contents: read
+
+env:
+  UFS_RAW: https://raw.githubusercontent.com/Ximingyue200/mu300-1t-ufs/main
 
 jobs:
   build:
@@ -46,13 +46,23 @@ jobs:
           path: mu300
           persist-credentials: false
 
+      - name: Add UFS support (小牛 是 UFS，主线只有 eMMC)
+        if: ${{ inputs.ufs != false }}
+        run: |
+          set -euo pipefail
+          curl -fsSL -o mu300/upstream/patches/0022-ufs-sprd-accept-the-firmware-dt.patch \
+            "$UFS_RAW/patches/0022-ufs-sprd-accept-the-firmware-dt.patch"
+          curl -fsSL -o /tmp/ufs.config "$UFS_RAW/config/ufs.config"
+          echo "--- ufs.config ---"; cat /tmp/ufs.config
+          # 追加到主配置：build.sh 会逐条校验 CONFIG_ 是否被 Kconfig 接受
+          cat /tmp/ufs.config >> mu300/upstream/mu300-mainline.config
+          echo "--- 追加后末尾 ---"; tail -6 mu300/upstream/mu300-mainline.config
+          echo "--- 补丁已就位 ---"; ls -l mu300/upstream/patches/0022-*.patch
+
       - name: Show build inputs
         run: |
-          echo "kernel version: ${{ inputs.kernel_version || '7.3.1' }}"
-          echo "with modules : ${{ inputs.with_modules }}"
+          echo "kernel: ${{ inputs.kernel_version || '7.3.1' }}   ufs: ${{ inputs.ufs }}"
           nproc; free -m | head -2
-          echo "--- patches/7.3 ---"
-          ls mu300/upstream/patches/7.3 || true
 
       - name: Build the container
         run: docker build -t mu300-mainline-build mu300/upstream
@@ -70,7 +80,6 @@ jobs:
             mu300-mainline-build bash -c 'set -e; echo "KV=$KV"; bash /work/build.sh'
 
       - name: Build modules
-        if: ${{ inputs.with_modules != false }}
         env:
           KV: ${{ inputs.kernel_version || '7.3.1' }}
         run: |
@@ -84,20 +93,19 @@ jobs:
       - name: Summarise
         run: |
           set +e
-          echo "=== out/ ==="
-          ls -la mu300/upstream/out 2>/dev/null | head -30
-          echo "=== out/modules (前 20) ==="
-          ls -la mu300/upstream/out/modules 2>/dev/null | head -22
-          echo "--- 关键模块 ---"
-          for m in sipa sprd_wlan wcn_bsp sipc mali mu300_thermal; do
-            ls mu300/upstream/out/modules/ 2>/dev/null | grep -i "$m" | head -3
+          echo "=== out/ ==="; ls -la mu300/upstream/out | head -20
+          echo "=== Image 前 8 字节 ==="; xxd -l 8 mu300/upstream/out/Image
+          echo "=== modules 数量 ==="; ls mu300/upstream/out/modules/*.ko 2>/dev/null | wc -l
+          echo "=== 关键模块 ==="
+          for m in sipa sipc sprd_wlan wcn_bsp mali thermal; do
+            echo -n "  $m: "; ls mu300/upstream/out/modules/ 2>/dev/null | grep -i "$m" | tr '\n' ' '; echo
           done
-          echo "=== kernel.release ==="
-          cat mu300/upstream/out/kernel.release 2>/dev/null || true
+          echo "=== UFS 是否编进内核 ==="
+          grep -c 'ufs' mu300/upstream/out/modules.builtin 2>/dev/null
+          grep -i 'ufs' mu300/upstream/out/modules.builtin 2>/dev/null | head -5
 
       - uses: actions/upload-artifact@v4
         with:
-          name: mu300-kernel-${{ inputs.kernel_version || '7.3.1' }}
-          path: |
-            mu300/upstream/out
+          name: mu300-kernel-${{ inputs.kernel_version || '7.3.1' }}-ufs
+          path: mu300/upstream/out
           if-no-files-found: error
