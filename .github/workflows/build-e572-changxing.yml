@@ -1,0 +1,91 @@
+name: build e5-7.2 for 小牛
+
+# 用 e5 项目自己的 7.2 分支编小牛内核。
+#
+#   Enceka/linux-lts-e5 的 e5-7.2 分支
+#     = e5 的板级补丁已经移植到 7.2 上的树
+#   devices/changxing60/build-kernel.py
+#     = 打补丁 + 跑自检测试 + 编译
+#
+# 和第 1~6 轮的区别：不再用 mu300 的补丁硬套，而是用 e5 自己的 7.2 适配。
+
+on:
+  push:
+    branches: ["build/e572-*"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  E5_TREE: Enceka/linux-lts-e5
+  E5_BRANCH: e5-7.2
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 300
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Clone the e5 7.2 kernel tree
+        run: |
+          set -euo pipefail
+          git clone --depth 1 -b "$E5_BRANCH" \
+            "https://github.com/$E5_TREE.git" ktree
+          echo "=== 树信息 ==="
+          cd ktree
+          git log -1 --oneline
+          head -5 Makefile
+          ls drivers/gpu/drm/sprd 2>/dev/null | head -5 || echo "(no drm/sprd)"
+          ls drivers/ufs/host 2>/dev/null | head -8 || echo "(no ufs host)"
+
+      - name: Build container
+        run: |
+          docker build -t e5-build - <<'DOCKER'
+          FROM ubuntu:26.04
+          ENV DEBIAN_FRONTEND=noninteractive
+          RUN apt-get update && apt-get install -y --no-install-recommends \
+              build-essential bc bison flex libssl-dev libelf-dev lz4 cpio kmod \
+              python3 python3-pip curl device-tree-compiler xz-utils ca-certificates \
+              dwarves git \
+           && rm -rf /var/lib/apt/lists/*
+          DOCKER
+
+      - name: Apply board patches and build
+        run: |
+          set -euo pipefail
+          mkdir -p kbuild out
+          docker run --rm \
+            -v "$PWD/ktree:/ktree" \
+            -v "$PWD/kbuild:/kbuild" \
+            -v "$PWD/out:/out" \
+            -v "$PWD:/repo:ro" \
+            e5-build bash -c '
+          set -euo pipefail
+          echo "=== 检查基础配置 ==="
+          grep -E "CONFIG_SPRD_UMS9620_CLK|CONFIG_PINCTRL_SPRD_QOGIRN6PRO" /repo/configs/changxing60-6.18.config
+          echo "=== 运行 changxing60 构建 ==="
+          cd /repo
+          python3 devices/changxing60/build-kernel.py \
+            --kernel /ktree \
+            --build /kbuild \
+            --base-config /repo/configs/changxing60-6.18.config \
+            --out /out \
+            --jobs "$(nproc)"
+          '
+
+      - name: Summarise
+        run: |
+          set +e
+          echo "=== out ==="; ls -la out | head -20
+          find out -name 'Image*' -o -name '*.ko' | head -10
+          echo "=== kernel release ==="; cat out/kernel.release 2>/dev/null
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: e5-7.2-changxing60
+          path: out
+          if-no-files-found: error
