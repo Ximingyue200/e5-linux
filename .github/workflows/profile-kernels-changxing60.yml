@@ -27,7 +27,7 @@ jobs:
           repository: Enceka/linux-lts-e5
           ref: e5-7.2
           path: linux-lts-e5
-          fetch-depth: 0
+          fetch-depth: 1
           persist-credentials: false
       - name: Install native compiler tools
         run: |
