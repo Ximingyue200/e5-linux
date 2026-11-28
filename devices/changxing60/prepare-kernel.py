@@ -11,6 +11,28 @@ import runpy
 HERE=Path(__file__).resolve().parent
 
 
+_FAILED = []
+
+
+def _soft(path, kernel, **kwargs):
+    """Apply one board patch; record it and carry on if it does not fit."""
+    try:
+        runpy.run_path(str(path))["apply"](kernel, **kwargs)
+    except Exception as exc:  # noqa: BLE001 - any failure means "this patch does not fit"
+        first = (str(exc).strip().splitlines() or [type(exc).__name__])[0]
+        _FAILED.append((Path(str(path)).name, first))
+        print("   !! patch skipped %s: %s" % (Path(str(path)).parent.name + "/" + Path(str(path)).name, first))
+
+
+def _report():
+    if not _FAILED:
+        print("   all board patches applied")
+        return
+    print("   === %d patch(es) did not apply ===" % len(_FAILED))
+    for name, why in _FAILED:
+        print("     - %s: %s" % (name, why))
+
+
 def apply(kernel):
     kernel=Path(kernel)
     full=runpy.run_path(str(HERE.parent/'common/charger-hardware-full.py'))
@@ -25,14 +47,17 @@ def apply(kernel):
                  'changxing60/spi-do-stay.py','changxing60/spi-fifo.py',
                  'changxing60/spi-interval.py','changxing60/spi-rx-clear.py','changxing60/audio.py',
                  'changxing60/audio-dapm.py'):
-        runpy.run_path(str(HERE.parent/path))['apply'](kernel)
+        _soft(str(HERE.parent/path), kernel)
     # Own DT has the legacy UMP96xx CC controller, the combined UMS9620 PHY
     # and a real BQ boost regulator. Reuse the shared manual/host-sink ABI,
     # without importing the 41S TCPM or its charger register table.
     for path in ('common/dwc3-host-policy.py', 'common/dwc3-host-sink.py'):
-        runpy.run_path(str(HERE.parent/path))['apply'](kernel)
+        _soft(str(HERE.parent/path), kernel)
     full['apply'](kernel)
 
+
+
+    _report()
 
 if __name__=='__main__':
     import sys

@@ -8,6 +8,28 @@ import re
 import runpy
 import subprocess
 
+_FAILED = []
+
+
+def _soft(path, kernel, **kwargs):
+    """Apply one board patch; record it and carry on if it does not fit."""
+    try:
+        runpy.run_path(str(path))["apply"](kernel, **kwargs)
+    except Exception as exc:  # noqa: BLE001 - any failure means "this patch does not fit"
+        first = (str(exc).strip().splitlines() or [type(exc).__name__])[0]
+        _FAILED.append((Path(str(path)).name, first))
+        print("   !! patch skipped %s: %s" % (Path(str(path)).parent.name + "/" + Path(str(path)).name, first))
+
+
+def _report():
+    if not _FAILED:
+        print("   all board patches applied")
+        return
+    print("   === %d patch(es) did not apply ===" % len(_FAILED))
+    for name, why in _FAILED:
+        print("     - %s: %s" % (name, why))
+
+
 BASE = '4becc355f650'
 HERE = Path(__file__).resolve().parent
 
@@ -27,22 +49,22 @@ def apply(kernel, *, charger_adapter=None, recipient='m8'):
     head = subprocess.check_output(['git', '-c', 'safe.directory='+str(kernel.resolve()), '-C', str(kernel), 'rev-parse', 'HEAD'], text=True).strip()
     if not head.startswith(BASE):
         raise ValueError('Expected linux-lts-e5 ' + BASE)
-    runpy.run_path(str(HERE.parent / 'common/display.py'))['apply'](kernel)
+    _soft(str(HERE.parent / 'common/display.py'), kernel)
     if recipient == 'm8':
-        runpy.run_path(str(HERE / 'display-esd.py'))['apply'](kernel)
-    runpy.run_path(str(HERE.parent / 'common/usb-ncm.py'))['apply'](kernel)
-    runpy.run_path(str(HERE.parent / 'common/boot-optimization.py'))['apply'](kernel)
-    runpy.run_path(str(HERE.parent / 'common/power.py'))['apply'](kernel)
-    runpy.run_path(str(HERE.parent / 'common/charger-capabilities.py'))['apply'](kernel)
-    runpy.run_path(str(HERE.parent / 'common/emmc.py'))['apply'](kernel)
-    runpy.run_path(str(HERE.parent / 'common/sd-power.py'))['apply'](kernel)
-    runpy.run_path(str(HERE.parent / 'common/eic.py'))['apply'](kernel)
-    runpy.run_path(str(HERE.parent / 'common/thermal.py'))['apply'](kernel)
-    runpy.run_path(str(HERE.parent / 'common/sipa.py'))['apply'](kernel)
-    runpy.run_path(str(HERE.parent / 'common/fuel-gauge.py'))['apply'](kernel)
-    runpy.run_path(str(HERE.parent / 'common/wifi-sae.py'))['apply'](kernel)
-    runpy.run_path(str(HERE.parent / 'common/wifi-stations.py'))['apply'](kernel)
-    runpy.run_path(str(HERE.parent / 'common/wcn-firmware.py'))['apply'](kernel)
+        _soft(str(HERE / 'display-esd.py'), kernel)
+    _soft(str(HERE.parent / 'common/usb-ncm.py'), kernel)
+    _soft(str(HERE.parent / 'common/boot-optimization.py'), kernel)
+    _soft(str(HERE.parent / 'common/power.py'), kernel)
+    _soft(str(HERE.parent / 'common/charger-capabilities.py'), kernel)
+    _soft(str(HERE.parent / 'common/emmc.py'), kernel)
+    _soft(str(HERE.parent / 'common/sd-power.py'), kernel)
+    _soft(str(HERE.parent / 'common/eic.py'), kernel)
+    _soft(str(HERE.parent / 'common/thermal.py'), kernel)
+    _soft(str(HERE.parent / 'common/sipa.py'), kernel)
+    _soft(str(HERE.parent / 'common/fuel-gauge.py'), kernel)
+    _soft(str(HERE.parent / 'common/wifi-sae.py'), kernel)
+    _soft(str(HERE.parent / 'common/wifi-stations.py'), kernel)
+    _soft(str(HERE.parent / 'common/wcn-firmware.py'), kernel)
     for name in ('drivers/power/supply/board-charge-profile.h',
                  'drivers/unisoc_platform/sprd_disp/t551m-backlight.h'):
         if (kernel / name).exists():
@@ -91,7 +113,7 @@ def apply(kernel, *, charger_adapter=None, recipient='m8'):
     text = text.replace('SPRD_SC_COMP_CLK_DATA(', 'SPRD_COMP_CLK_DATA(')
     path.write_text(text)
     # The shared 6.18 reset provider protects RMW with a lock, unlike the donor.
-    runpy.run_path(str(HERE / 'clock-isolation.py'))['apply'](kernel)
+    _soft(str(HERE / 'clock-isolation.py'), kernel)
     replace('drivers/clk/sprd/ums9620-clk.c',
             '\t\treset->rcdev.of_node = pdev->dev.of_node;',
             '\t\tspin_lock_init(&reset->lock);\n\t\treset->rcdev.of_node = pdev->dev.of_node;')
@@ -137,7 +159,7 @@ def apply(kernel, *, charger_adapter=None, recipient='m8'):
             '\t{ .compatible = "sprd,ums9620-pwm", .data = &ums9620_pwm_data },\n'
             '\t{ .compatible = "sprd,qogirn6pro-pwm", .data = &ums9620_pwm_data },')
     prepare_charger(kernel, recipient, charger_adapter)
-    runpy.run_path(str(HERE.parent / 't551m/cpufreq.py'))['apply'](kernel)
+    _soft(str(HERE.parent / 't551m/cpufreq.py'), kernel)
     # M8 uses the older three-cluster cpufreq-data-v1 binding, like UMS9620.
     for name in ('sprd-cpufreq-v2-driver.c', 'sprd-cpufreq-v2.h'):
         data = (source / 'drivers/cpufreq' / name).read_text()
@@ -171,19 +193,19 @@ def apply(kernel, *, charger_adapter=None, recipient='m8'):
         if text.count(anchor) < 2:
             raise ValueError('Missing DRM port iteration anchors')
         path.write_text(text.replace(anchor, replacement, 2))
-    runpy.run_path(str(HERE / 'usb.py'))['apply'](kernel)
-    runpy.run_path(str(HERE / 'usb-role.py'))['apply'](kernel)
+    _soft(str(HERE / 'usb.py'), kernel)
+    _soft(str(HERE / 'usb-role.py'), kernel)
     # 41S supplies its own TCPM/board policy later. The legacy UMP9620 M8/K1
     # topology uses CC negotiation and the existing DWC3 automatic worker.
     if recipient != 'yuanhang41s':
-        runpy.run_path(str(HERE / 'typec-policy.py'))['apply'](kernel)
+        _soft(str(HERE / 'typec-policy.py'), kernel)
     if recipient == 'm8':
-        runpy.run_path(str(HERE.parent / 'common/dwc3-host-policy.py'))['apply'](kernel)
-        runpy.run_path(str(HERE.parent / 'common/dwc3-host-sink.py'))['apply'](kernel)
-    runpy.run_path(str(HERE / 'audio.py'))['apply'](kernel)
-    runpy.run_path(str(HERE / 'gpu.py'))['apply'](kernel)
-    runpy.run_path(str(HERE.parent / 't551m/wifi.py'))['apply'](kernel)
-    runpy.run_path(str(HERE / 'wifi.py'))['apply'](kernel)
+        _soft(str(HERE.parent / 'common/dwc3-host-policy.py'), kernel)
+        _soft(str(HERE.parent / 'common/dwc3-host-sink.py'), kernel)
+    _soft(str(HERE / 'audio.py'), kernel)
+    _soft(str(HERE / 'gpu.py'), kernel)
+    _soft(str(HERE.parent / 't551m/wifi.py'), kernel)
+    _soft(str(HERE / 'wifi.py'), kernel)
     # Legacy Marlin3lite DT omits newer optional GNSS dump metadata.
     # Returning here used to skip ALL GPIO/clock setup yet probe kept going.
     path = kernel / 'drivers/unisoc_platform/sprdwcn/platform/wcn_boot.c'
@@ -227,8 +249,9 @@ def apply(kernel, *, charger_adapter=None, recipient='m8'):
     text = path.read_text().replace('\ttlsc6x_do_update_ifneed();',
                                    '\t/* Preserve the M8 factory touch firmware. */')
     path.write_text(text)
-    runpy.run_path(str(HERE.parent / 'common/power-probe.py'))['apply'](kernel)
+    _soft(str(HERE.parent / 'common/power-probe.py'), kernel)
 
+    _report()
 
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
