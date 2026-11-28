@@ -68,8 +68,6 @@ jobs:
           cd /repo
           echo "=== 检查基础配置 ==="
           grep -E "CONFIG_SPRD_UMS9620_CLK|CONFIG_PINCTRL_SPRD_QOGIRN6PRO" configs/changxing60-6.18.config
-          echo "=== 放宽 power.py（7.2 上游已有部分文件）==="
-          python3 tools/allow-present-patches.py devices/common/power.py
           echo "=== 运行 changxing60 构建 ==="
           python3 devices/changxing60/build-kernel.py \
             --kernel /ktree \
