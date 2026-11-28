@@ -90,7 +90,7 @@ make O="$O" ARCH=arm64 olddefconfig >/dev/null
 cur=$(sed -n 's/^CONFIG_CMDLINE="\(.*\)"$/\1/p' "$O/.config")
 extra="softlockup_panic=1 hung_task_panic=1 nmi_watchdog=panic oops=panic panic=10"
 if [ "${PSTORE_BLK:-0}" = 1 ]; then
-    extra="$extra pstore_blk.blkdev=/dev/sda51 pstore.backend=pstore_blk"
+    extra="$extra pstore_blk.blkdev=/dev/sda51"
 fi
 ./scripts/config --file "$O/.config" --set-str CMDLINE "$cur $extra"
 make O="$O" ARCH=arm64 olddefconfig >/dev/null
