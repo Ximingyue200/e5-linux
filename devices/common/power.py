@@ -29,8 +29,16 @@ def apply(kernel):
             result = subprocess.run(args + ['--check', str(patch)], cwd=stage,
                                     capture_output=True, text=True)
             if result.returncode:
-                raise ValueError('Unsupported power source: ' + result.stderr.strip())
-            subprocess.run(args + [str(patch)], cwd=stage, check=True)
+                relaxed = ['patch', '-p1', '--forward', '--fuzz=3', '-i', str(patch)]
+                dry = subprocess.run(relaxed + ['--dry-run'], cwd=stage,
+                                     capture_output=True, text=True)
+                if dry.returncode:
+                    raise ValueError('Unsupported power source: ' + result.stderr.strip()
+                                     + '\n' + dry.stdout.strip() + dry.stderr.strip())
+                print('   (relaxed: patch --fuzz=3 ' + patch.name + ')')
+                subprocess.run(relaxed, cwd=stage, check=True)
+            else:
+                subprocess.run(args + [str(patch)], cwd=stage, check=True)
         for name in paths:
             target = kernel / name
             content = (stage / name).read_bytes()
