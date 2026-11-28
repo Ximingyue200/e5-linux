@@ -66,7 +66,8 @@ cp "$CFG" "$O/.config"
     --enable DEVTMPFS_MOUNT \
     --enable EXT4_FS \
     --enable SERIAL_8250 \
-    --enable SERIAL_SPRD
+    --enable SERIAL_SPRD \
+    --disable SPRD_DMA
 
 if [ "${PSTORE_BLK:-0}" = 1 ]; then
     echo ">> pstore_blk -> /dev/sda51 (blackbox)"
