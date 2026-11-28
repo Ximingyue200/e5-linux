@@ -65,7 +65,10 @@ def main(*, profile='yuanhang41s', here=HERE):
     env=dict(os.environ,LOCALVERSION='')
     command=['make','-C',str(kernel),'O='+str(build),'ARCH=arm64','LLVM=1','LLVM_IAS=1','CROSS_COMPILE=aarch64-linux-gnu-']
     subprocess.run(command+['olddefconfig'],env=env,check=True)
-    subprocess.run(command+['-j'+str(args.jobs),'Image','modules'],env=env,check=True)
+    # -k: keep going after a failing object so one run reports every broken driver
+    soft=subprocess.run(command+['-k','-j'+str(args.jobs),'Image','modules'],env=env)
+    if soft.returncode:
+        raise SystemExit('build failed (see errors above); -k collected every broken driver')
     if profile=='y60' and (kernel/'drivers/power/supply/eta6937-charger.c').read_bytes()!=(here/'eta6937-charger.c').read_bytes():
         raise ValueError('Y60 charger input changed during compilation; rerun preparation/build before delivery')
     release=(build/'include/config/kernel.release').read_text().strip()
