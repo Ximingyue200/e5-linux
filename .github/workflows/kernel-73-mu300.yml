@@ -1,0 +1,76 @@
+name: MU300 kernel 7.3.1 (kit-bash)
+
+# 用 mu300-linux 的 Docker 构建系统编 7.3.1 内核。
+# 目的：小牛（同 UMS9620）借用 MU300 已验证的 7.3 补丁集。
+# DTB 由小牛的 LK 从 vendor_boot 提供，所以不需要小牛的 DTS。
+#
+# 产物：Image.lk + modules/ + dtbs，可用于合成小牛的 boot 镜像。
+
+on:
+  workflow_dispatch:
+    inputs:
+      kernel_version:
+        description: '内核版本（默认 7.3.1）'
+        required: false
+        default: '7.3.1'
+  push:
+    branches: ['build/kernel73-*']
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 240
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - uses: actions/checkout@v4
+        with:
+          repository: dikeckaan/mu300-linux
+          ref: main
+          path: mu300
+          persist-credentials: false
+
+      - name: Show build inputs
+        run: |
+          echo "kernel version: ${{ inputs.kernel_version || '7.3.1' }}"
+          ls mu300/upstream | head -20
+          echo "--- patches/7.3 ---"
+          ls mu300/upstream/patches/7.3 || true
+
+      - name: Build the container
+        run: docker build -t mu300-mainline-build mu300/upstream
+
+      - name: Build the kernel
+        env:
+          KV: ${{ inputs.kernel_version || '7.3.1' }}
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/src"
+          docker run --rm \
+            -v "$PWD/mu300/upstream:/work" \
+            -v "$RUNNER_TEMP/src:/src" \
+            -e KV \
+            mu300-mainline-build bash -c 'set -e; echo "KV=$KV"; bash /work/build.sh'
+
+      - name: Summarise the output
+        run: |
+          set +e
+          for d in mu300/upstream/out mu300/upstream/out-7.3 mu300/upstream/out-release; do
+            [ -d "$d" ] || continue
+            echo "=== $d ==="
+            ls -la "$d" | head -20
+            cat "$d/kernel.release" 2>/dev/null
+          done
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: mu300-kernel-${{ inputs.kernel_version || '7.3.1' }}
+          path: |
+            mu300/upstream/out
+            mu300/upstream/out-7.3
+          if-no-files-found: warn
