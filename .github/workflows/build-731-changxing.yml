@@ -1,0 +1,68 @@
+name: build 7.3.1 with 小牛's own config
+
+# 换基线：不再用 mu300 的板级配置，改用小牛 /proc/config.gz 原样，
+# 让 make olddefconfig 自己适配 7.3 的改名/删除。
+#
+# 产物：out-cx/Image + out-cx/modules/*.ko + boot_b.img
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  KV: "7.3.1"
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 300
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - uses: actions/checkout@v4
+        with:
+          repository: dikeckaan/mu300-linux
+          ref: main
+          path: mu300
+          persist-credentials: false
+
+      - name: Add UFS patch
+        run: |
+          set -euo pipefail
+          curl -fsSL -o mu300/upstream/patches/0022-ufs-sprd-accept-the-firmware-dt.patch \
+            https://raw.githubusercontent.com/Ximingyue200/mu300-1t-ufs/main/patches/0022-ufs-sprd-accept-the-firmware-dt.patch
+          ls -l mu300/upstream/patches/0022-*.patch
+          ls -l configs/ tools/
+
+      - name: Build container
+        run: docker build -t mu300-mainline-build mu300/upstream
+
+      - name: Build kernel with 小牛 config
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/src"
+          cp tools/build-changxing.sh mu300/upstream/
+          mkdir -p mu300/upstream/configs
+          cp configs/changxing60-6.18.config mu300/upstream/configs/
+          docker run --rm \
+            -v "$PWD/mu300/upstream:/work" \
+            -v "$RUNNER_TEMP/src:/src" \
+            -e KV \
+            mu300-mainline-build bash -c 'set -e; echo "KV=$KV"; bash /work/build-changxing.sh'
+
+      - name: Summarise
+        run: |
+          set +e
+          echo "=== out-cx ==="; ls -la mu300/upstream/out-cx | head -20
+          echo "=== Image header ==="; xxd -l 64 mu300/upstream/out-cx/Image
+          echo "=== modules ==="; ls mu300/upstream/out-cx/modules/*.ko 2>/dev/null | wc -l
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: kernel-7.3.1-changxing
+          path: mu300/upstream/out-cx
+          if-no-files-found: error
