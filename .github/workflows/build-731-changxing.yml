@@ -54,7 +54,8 @@ jobs:
             -v "$PWD/mu300/upstream:/work" \
             -v "$RUNNER_TEMP/src:/src" \
             -e KV \
-            mu300-mainline-build bash -c 'set -e; echo "KV=$KV"; bash /work/build-changxing.sh'
+            -e PSTORE_BLK=1 \
+            mu300-mainline-build bash -c 'set -e; echo "KV=$KV pstore=$PSTORE_BLK"; bash /work/build-changxing.sh'
 
       - name: Summarise
         run: |
