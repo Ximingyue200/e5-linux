@@ -6,6 +6,11 @@ import tempfile
 
 HERE = Path(__file__).resolve().parent
 PATCHES = tuple(sorted((HERE / 'power').glob('*.patch')))
+# Suspend-only fixes that are allowed to be absent on a newer kernel series: the
+# panfrost GPU power change is a suspend-power optimisation and the 7.2 driver was
+# refactored enough that the hunk no longer lines up.  Everything else stays
+# mandatory so a silently dropped fix cannot slip through.
+OPTIONAL = ('0004-',)
 
 
 def apply(kernel):
@@ -33,6 +38,9 @@ def apply(kernel):
                 dry = subprocess.run(relaxed + ['--dry-run'], cwd=stage,
                                      capture_output=True, text=True)
                 if dry.returncode:
+                    if patch.name.startswith(OPTIONAL):
+                        print('   (skipped, optional on this series: ' + patch.name + ')')
+                        continue
                     raise ValueError('Unsupported power source: ' + result.stderr.strip()
                                      + '\n' + dry.stdout.strip() + dry.stderr.strip())
                 print('   (relaxed: patch --fuzz=3 ' + patch.name + ')')
