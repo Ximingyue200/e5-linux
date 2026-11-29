@@ -1,0 +1,84 @@
+name: try merge e5 patches onto 7.3
+
+# 目的：把 e5-7.2 的 1266 个厂商提交，用一次 merge 搬到 7.3.0(master) 上。
+#
+# 不 rebase（那样要逐个重放 1266 个提交），而是 merge master 一次解决：
+# 冲突只会出现在"mainline 7.3 也改过、并且 e5 也改过"的文件上。
+#
+# 本工作流只做"探路"：合并、列出冲突清单、按文件数给出判断。
+
+on:
+  push:
+    branches: ["build/merge73-*"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  merge:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          path: repo
+
+      - name: Clone the e5 kernel tree (blobless, full history)
+        run: |
+          set -euo pipefail
+          git clone --filter=blob:none --no-checkout \
+            https://github.com/Enceka/linux-lts-e5.git ktree
+          cd ktree
+          git config user.email "merge-bot@localhost"
+          git config user.name "merge-bot"
+          git checkout -q e5-7.2
+          echo "=== e5-7.2 ==="
+          git log -1 --oneline
+          echo "=== master (7.3) ==="
+          git log -1 --oneline master
+          echo "=== merge base ==="
+          git merge-base --is-ancestor master HEAD && echo "master is ancestor" || echo "diverged"
+          git rev-list --count $(git merge-base HEAD master)..master
+          echo "=== e5 commits ahead ==="
+          git rev-list --count $(git merge-base HEAD master)..HEAD
+
+      - name: Merge master into e5-7.2
+        run: |
+          set +e
+          cd ktree
+          git merge --no-edit master > ../merge.log 2>&1
+          rc=$?
+          echo "merge rc=$rc"
+          tail -30 ../merge.log
+          echo ""
+          echo "=== 冲突文件数 ==="
+          git diff --name-only --diff-filter=U > ../conflicts.txt
+          wc -l < ../conflicts.txt
+          echo "=== 冲突文件清单（前 80）==="
+          head -80 ../conflicts.txt
+          echo ""
+          echo "=== 自动合并成功的文件数 ==="
+          git diff --name-only --cached | wc -l
+
+      - name: Summarise conflict shape
+        run: |
+          set +e
+          cd ktree
+          echo "=== 按目录统计冲突 ==="
+          sed 's|/[^/]*$||' ../conflicts.txt 2>/dev/null | sort | uniq -c | sort -rn | head -30
+          echo ""
+          echo "=== 厂商目录下的冲突（这些是 e5 自己的代码）==="
+          grep -E 'unisoc_platform|net/sipa|sprd|wcn|trusty|cpufreq' ../conflicts.txt | head -30
+          echo ""
+          echo "=== mainline 文件上的冲突（这些才需要人工看）==="
+          grep -vE 'unisoc_platform|net/sipa|sprd|wcn|trusty|cpufreq' ../conflicts.txt | head -40
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: merge-report
+          path: |
+            merge.log
+            conflicts.txt
+          if-no-files-found: warn
