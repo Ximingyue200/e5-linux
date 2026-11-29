@@ -54,10 +54,21 @@ def _header_fixup(kernel):
     print("   header fixup: %d file(s): %s" % (len(fixed), fixed[:8]))
 
 
+def _charger_full(fn, kernel, what):
+    """The charger patch series assumes the 7.2 charger-manager layout; on a
+    newer tree it may not apply.  Record and continue."""
+    try:
+        fn(kernel)
+    except Exception as exc:
+        first = (str(exc).strip().splitlines() or [type(exc).__name__])[0]
+        _FAILED.append(("charger-hardware-full:" + what, first))
+        print("   !! patch skipped charger-hardware-full:" + what + ": " + first)
+
+
 def apply(kernel):
     kernel=Path(kernel)
     full=runpy.run_path(str(HERE.parent/'common/charger-hardware-full.py'))
-    full['restore'](kernel)
+    _charger_full(full['restore'], kernel, 'restore')
     runpy.run_path(str(HERE.parent/'m8/prepare-kernel.py'))['apply'](
         kernel,recipient='changxing60',
         charger_adapter=runpy.run_path(str(HERE/'charger.py'))['apply'])
@@ -74,7 +85,7 @@ def apply(kernel):
     # without importing the 41S TCPM or its charger register table.
     for path in ('common/dwc3-host-policy.py', 'common/dwc3-host-sink.py'):
         _soft(str(HERE.parent/path), kernel)
-    full['apply'](kernel)
+    _charger_full(full['apply'], kernel, 'apply')
 
 
 
