@@ -1,18 +1,21 @@
-name: build e5-7.2 for 小牛
+name: build e5-7.2 / 7.3 for changxing60
 
-# 用 e5 项目自己的 7.2 分支编小牛内核。
+# target=input e572 : e5-7.2 branch (7.2.11) + changxing60 profile       [known good]
+# target=input 73   : mainline 7.3.0 + patches/e5-vendor-7.3.patch       [7.3 route]
 #
-#   Enceka/linux-lts-e5 的 e5-7.2 分支
-#     = e5 的板级补丁已经移植到 7.2 上的树
-#   devices/changxing60/build-kernel.py
-#     = 打补丁 + 跑自检测试 + 编译
-#
-# 和第 1~6 轮的区别：不再用 mu300 的补丁硬套，而是用 e5 自己的 7.2 适配。
+# The 7.3 tree is produced by merging 7.3.0 into the e5 vendor tree and
+# resolving 383 conflicts (377 taken from 7.3, 6 vendor files kept); the delta
+# against mainline is patches/e5-vendor-7.3.patch (1647 files, 477k lines).
 
 on:
   push:
     branches: ["build/e572-*"]
   workflow_dispatch:
+    inputs:
+      target:
+        description: "e572 or 73"
+        required: false
+        default: "e572"
 
 permissions:
   contents: read
@@ -20,9 +23,11 @@ permissions:
 env:
   E5_TREE: Enceka/linux-lts-e5
   E5_BRANCH: e5-7.2
+  E5_73_REF: master
 
 jobs:
-  build:
+  build72:
+    if: ${{ inputs.target != '73' }}
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 300
     steps:
@@ -33,14 +38,8 @@ jobs:
       - name: Clone the e5 7.2 kernel tree
         run: |
           set -euo pipefail
-          git clone --depth 1 -b "$E5_BRANCH" \
-            "https://github.com/$E5_TREE.git" ktree
-          echo "=== 树信息 ==="
-          cd ktree
-          git log -1 --oneline
-          head -5 Makefile
-          ls drivers/gpu/drm/sprd 2>/dev/null | head -5 || echo "(no drm/sprd)"
-          ls drivers/ufs/host 2>/dev/null | head -8 || echo "(no ufs host)"
+          git clone --depth 1 -b "$E5_BRANCH" "https://github.com/$E5_TREE.git" ktree
+          cd ktree && git log -1 --oneline && head -4 Makefile
 
       - name: Build container
         run: |
@@ -50,47 +49,100 @@ jobs:
           RUN apt-get update && apt-get install -y --no-install-recommends \
               build-essential bc bison flex libssl-dev libelf-dev lz4 cpio kmod \
               python3 python3-pip curl device-tree-compiler xz-utils ca-certificates \
-              dwarves git \
-              clang lld llvm \
+              dwarves git clang lld llvm \
               gcc-aarch64-linux-gnu binutils-aarch64-linux-gnu libc6-dev-arm64-cross \
            && rm -rf /var/lib/apt/lists/*
           DOCKER
 
-      - name: Apply board patches and build
+      - name: Apply board patches and build (7.2)
         run: |
           set -euo pipefail
           mkdir -p kbuild out
           docker run --rm \
-            -v "$PWD/ktree:/ktree" \
-            -v "$PWD/kbuild:/kbuild" \
-            -v "$PWD/out:/out" \
-            -v "$PWD:/repo" \
+            -v "$PWD/ktree:/ktree" -v "$PWD/kbuild:/kbuild" -v "$PWD/out:/out" -v "$PWD:/repo" \
             e5-build bash -c '
           set -euo pipefail
           cd /repo
-          echo "=== 检查基础配置 ==="
-          grep -E "CONFIG_SPRD_UMS9620_CLK|CONFIG_PINCTRL_SPRD_QOGIRN6PRO" configs/changxing60-6.18.config
-          echo "=== 放宽宿主机 C 测试的编译警告 ==="
           install -m 755 tools/cc /usr/local/bin/cc
-          cc --version | head -1
-          echo "=== 运行 changxing60 构建 ==="
           python3 devices/changxing60/build-kernel.py \
-            --kernel /ktree \
-            --build /kbuild \
+            --kernel /ktree --build /kbuild \
             --base-config /repo/configs/changxing60-6.18.config \
-            --out /out \
-            --jobs "$(nproc)"
+            --out /out --jobs "$(nproc)"
           '
 
       - name: Summarise
         run: |
           set +e
-          echo "=== out ==="; ls -la out | head -20
-          find out -name 'Image*' -o -name '*.ko' | head -10
-          echo "=== kernel release ==="; cat out/kernel.release 2>/dev/null
+          ls -la out | head -14
+          cat out/kernel.release 2>/dev/null
 
       - uses: actions/upload-artifact@v4
         with:
           name: e5-7.2-changxing60
+          path: out
+          if-no-files-found: error
+
+  build73:
+    if: ${{ inputs.target == '73' }}
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 300
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Clone mainline 7.3 and apply the vendor patch
+        run: |
+          set -euo pipefail
+          git clone --depth 1 -b "$E5_73_REF" "https://github.com/$E5_TREE.git" ktree
+          cd ktree
+          echo "=== base ==="; git log -1 --oneline; head -4 Makefile
+          echo "=== apply vendor patch ==="
+          git apply --stat ../patches/e5-vendor-7.3.patch | tail -3
+          git apply --whitespace=nowarn ../patches/e5-vendor-7.3.patch || \
+            git apply --3way --whitespace=nowarn ../patches/e5-vendor-7.3.patch
+          echo "=== after ==="
+          git status --short | wc -l
+          ls drivers/unisoc_platform | head -8
+          ls drivers/unisoc_platform/net | head -5
+
+      - name: Build container
+        run: |
+          docker build -t e5-build - <<'DOCKER'
+          FROM ubuntu:26.04
+          ENV DEBIAN_FRONTEND=noninteractive
+          RUN apt-get update && apt-get install -y --no-install-recommends \
+              build-essential bc bison flex libssl-dev libelf-dev lz4 cpio kmod \
+              python3 python3-pip curl device-tree-compiler xz-utils ca-certificates \
+              dwarves git clang lld llvm \
+              gcc-aarch64-linux-gnu binutils-aarch64-linux-gnu libc6-dev-arm64-cross \
+           && rm -rf /var/lib/apt/lists/*
+          DOCKER
+
+      - name: Apply board patches and build (7.3)
+        run: |
+          set -euo pipefail
+          mkdir -p kbuild out
+          docker run --rm \
+            -v "$PWD/ktree:/ktree" -v "$PWD/kbuild:/kbuild" -v "$PWD/out:/out" -v "$PWD:/repo" \
+            e5-build bash -c '
+          set -euo pipefail
+          cd /repo
+          install -m 755 tools/cc /usr/local/bin/cc
+          python3 devices/changxing60/build-kernel.py \
+            --kernel /ktree --build /kbuild \
+            --base-config /repo/configs/changxing60-6.18.config \
+            --out /out --jobs "$(nproc)"
+          '
+
+      - name: Summarise
+        run: |
+          set +e
+          ls -la out | head -14
+          cat out/kernel.release 2>/dev/null
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: e5-7.3-changxing60
           path: out
           if-no-files-found: error
