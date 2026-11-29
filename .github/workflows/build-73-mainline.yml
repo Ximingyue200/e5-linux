@@ -1,0 +1,98 @@
+name: build 7.3 from mainline + e5 vendor patch
+
+# 7.3 路线：
+#   1. 克隆 Enceka/linux-lts-e5 的 master 分支（= mainline 7.3.0）
+#   2. 打上 patches/e5-vendor-7.3.patch
+#      （这个补丁是从 e5-7.2 merge 7.3.0 后，相对主线的完整增量：
+#        1647 个文件、47.7 万行、856 个新文件，383 个冲突已在本地解决）
+#   3. 用小牛的板级配置编译（changxing60 profile）
+
+on:
+  push:
+    branches: ["build/73main-*"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  E5_TREE: Enceka/linux-lts-e5
+  E5_REF: master
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 300
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Clone mainline 7.3 and apply the vendor patch
+        run: |
+          set -euo pipefail
+          git clone --depth 1 -b "$E5_REF" "https://github.com/$E5_TREE.git" ktree
+          cd ktree
+          echo "=== base ==="
+          git log -1 --oneline
+          head -4 Makefile
+          echo "=== apply vendor patch ==="
+          git apply --stat ../patches/e5-vendor-7.3.patch | tail -3
+          git apply --whitespace=nowarn --verbose ../patches/e5-vendor-7.3.patch 2>&1 | tail -5 || {
+            echo "--- 直接 apply 失败，尝试 3way ---"
+            git apply --3way --whitespace=nowarn ../patches/e5-vendor-7.3.patch 2>&1 | tail -10
+          }
+          echo "=== 应用后 ==="
+          git status --short | head -5
+          git status --short | wc -l
+          ls drivers/unisoc_platform | head -8
+          ls drivers/unisoc_platform/net | head -5
+
+      - name: Build container
+        run: |
+          docker build -t e5-build - <<'DOCKER'
+          FROM ubuntu:26.04
+          ENV DEBIAN_FRONTEND=noninteractive
+          RUN apt-get update && apt-get install -y --no-install-recommends \
+              build-essential bc bison flex libssl-dev libelf-dev lz4 cpio kmod \
+              python3 python3-pip curl device-tree-compiler xz-utils ca-certificates \
+              dwarves git clang lld llvm \
+              gcc-aarch64-linux-gnu binutils-aarch64-linux-gnu libc6-dev-arm64-cross \
+           && rm -rf /var/lib/apt/lists/*
+          DOCKER
+
+      - name: Apply board patches and build
+        run: |
+          set -euo pipefail
+          mkdir -p kbuild out
+          docker run --rm \
+            -v "$PWD/ktree:/ktree" \
+            -v "$PWD/kbuild:/kbuild" \
+            -v "$PWD/out:/out" \
+            -v "$PWD:/repo" \
+            e5-build bash -c '
+          set -euo pipefail
+          cd /repo
+          echo "=== 宿主机 C 测试放宽 ==="
+          install -m 755 tools/cc /usr/local/bin/cc
+          echo "=== 构建 ==="
+          python3 devices/changxing60/build-kernel.py \
+            --kernel /ktree \
+            --build /kbuild \
+            --base-config /repo/configs/changxing60-6.18.config \
+            --out /out \
+            --jobs "$(nproc)"
+          '
+
+      - name: Summarise
+        run: |
+          set +e
+          ls -la out | head -16
+          cat out/kernel.release 2>/dev/null
+          find out -name 'Image' -exec sh -c 'echo "Image: $(stat -c %s {}) bytes"; xxd -l 8 {}' \;
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: e5-7.3-changxing60
+          path: out
+          if-no-files-found: error

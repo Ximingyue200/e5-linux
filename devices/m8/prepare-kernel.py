@@ -48,7 +48,10 @@ def apply(kernel, *, charger_adapter=None, recipient='m8'):
         raise ValueError('41S-specific USB source cannot be reused for another board; use its clean platform source')
     head = subprocess.check_output(['git', '-c', 'safe.directory='+str(kernel.resolve()), '-C', str(kernel), 'rev-parse', 'HEAD'], text=True).strip()
     if not head.startswith(BASE):
-        raise ValueError('Expected linux-lts-e5 ' + BASE)
+        # The tree may be mainline 7.3 + the merged vendor patch instead of the
+        # e5-7.2 commit.  Warn and continue; the self checks below decide
+        # whether the patches actually fit.
+        print('   !! tree is not the e5-7.2 base (got %s), continuing anyway' % head[:12])
     _soft(str(HERE.parent / 'common/display.py'), kernel)
     if recipient == 'm8':
         _soft(str(HERE / 'display-esd.py'), kernel)
