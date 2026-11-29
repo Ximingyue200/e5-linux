@@ -33,8 +33,27 @@ def _report():
         print("     - %s: %s" % (name, why))
 
 
+def _version_major(kernel):
+    """Major number of the tree (7 for 7.x, 6 for 6.x)."""
+    try:
+        mk = (Path(kernel) / "Makefile").read_text()
+        for line in mk.splitlines():
+            if line.startswith("VERSION ="):
+                return int(line.split("=")[1].strip())
+    except Exception:
+        pass
+    return 0
+
+
+def _has_of_gpio(kernel):
+    return (Path(kernel) / "include/linux/of_gpio.h").exists()
+
+
 def _header_fixup(kernel):
     """7.x dropped linux/of_gpio.h; vendor sources still include it."""
+    if _has_of_gpio(kernel):
+        print("   header fixup: skipped (of_gpio.h still present)")
+        return
     root = Path(kernel)
     fixed = []
     for base in ("drivers", "include", "sound", "net"):
@@ -89,7 +108,10 @@ def apply(kernel):
 
 
 
-    _soft(str(HERE/'wifi-73-fixup.py'), kernel)
+    if _version_major(kernel) >= 7:
+        _soft(str(HERE/'wifi-73-fixup.py'), kernel)
+    else:
+        print('   wifi 7.3 fixup: skipped (kernel ' + str(_version_major(kernel)) + '.x)')
     _header_fixup(kernel)
     _report()
 
