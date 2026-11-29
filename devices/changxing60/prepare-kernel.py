@@ -89,6 +89,7 @@ def apply(kernel):
 
 
 
+    _soft(str(HERE/'wifi-73-fixup.py'), kernel)
     _header_fixup(kernel)
     _report()
 
